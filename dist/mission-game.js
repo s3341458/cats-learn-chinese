@@ -1,6 +1,8 @@
 import { missions } from './missions.js';
 
 export const missionLabels = {
+  swap: ['Fix the labels', '交换图签'],
+  lantern: ['Light the lanterns', '连字点灯'],
   trail: ['Follow the signs', '听音走路线'],
   search: ['Find the pictures', '按清单寻宝'],
   sort: ['Sort the objects', '动手分一分'],
@@ -12,6 +14,8 @@ export const missionLabels = {
 };
 
 const instructions = {
+  swap: ['Tap two names to swap them. A matching name stays put.', '点两个名字交换位置，配对成功的图签会固定下来。'],
+  lantern: ['Listen, then tap neighboring lanterns to spell the word.', '听词语，按顺序点亮相邻的灯笼。'],
   trail: ['Listen to the clue and tap the matching sign to move the cat.', '听线索，点对应的路牌，让小猫前进一步。'],
   search: ['Read the checklist and tap only the pictures it names. Tap a word on the list to hear it.', '读清单，只点清单上列出的图。点清单上的词可以听发音。'],
   sort: ['Pick a picture, then tap the place it belongs.', '先点一幅图，再点它该去的地方。'],
@@ -40,6 +44,9 @@ export const paints = {
 
 const paintExtras = ['红', '蓝', '黄', '绿'];
 const feedbackText = {
+  fixed: ['A perfect fit!', '名字对上了！'], switchAgain: ['Try swapping two other names.', '再换两个名字试试。'],
+  lit: ['You lit the path!', '这条小路亮起来啦！'], nextLight: ['Find the next lantern.', '接着找下一盏灯。'],
+  unlit: ['Listen for the next sound.', '再听听，下一个字是什么？'],
   found: ['Found it!', '找到了！'], missing: ['That picture isn’t on the list. Keep looking!', '清单上没有这张图。再找找！'],
   sorted: ['It’s in the right place!', '放对啦！'], otherBin: ['Try putting it in the other place.', '试试把它放到另一边。'],
   paired: ['Those two go together!', '配成一对啦！'], otherPair: ['These two are different. Turn them back and try again.', '这两张配不上。翻回去，再找找。'],
@@ -61,13 +68,22 @@ const paletteFor = (words) => {
 export function createMission(lesson, saved, shuffle) {
   const plan = missions[lesson.cat];
   const { mode } = plan;
+  if (saved?.mode && saved.mode !== mode) saved = null;
   const items = mode === 'trail' ? [...lesson.words, ...lesson.phrases]
     : mode === 'paint' ? lesson.words : lesson.phrases;
   const deckSize = items.length + (plan.extras?.length ?? 0);
   const deck = mode === 'memory' ? [...shuffle(range(4)), ...shuffle(range(4).map(i => i + 4))]
     : shuffle(range(mode === 'paint' ? 4 : deckSize));
   const savedDeck = uniqueIndices(saved?.deck, deck.length);
-  const completed = uniqueIndices(saved?.completed, items.length);
+  let completed = uniqueIndices(saved?.completed, items.length);
+  if (mode === 'swap') {
+    // Start with one cycle so no label is already correct.
+    const labels = saved?.mode === 'swap' && savedDeck.length === 4 ? savedDeck :
+      range(4).map(i => deck[(deck.indexOf(i) + 1) % 4]);
+    completed = range(4).filter(i => labels[i] === i);
+    return { ...plan, items, deck: labels, completed, selected: null, feedback: '',
+      misses: uniqueIndices(saved?.misses, items.length) };
+  }
   const sequential = plan.sequence ?? range(items.length);
   const isSequential = !['sort', 'search', 'memory'].includes(mode);
   return {
@@ -75,11 +91,30 @@ export function createMission(lesson, saved, shuffle) {
     completed: isSequential ? sequential.slice(0, completed.length) : completed,
     misses: uniqueIndices(saved?.misses, items.length),
     selected: null, flipped: [], preview: mode === 'pattern', feedback: '',
+    lights: mode === 'lantern' && Number.isInteger(saved?.lights) && saved.lights >= 0 &&
+      saved.lights < (items[completed.length]?.han.length ?? 0) ? saved.lights : 0,
   };
 }
 
-export function missionSnapshot({ completed, deck, misses }) {
-  return { completed, deck, misses };
+export function missionSnapshot({ mode, completed, deck, misses, lights }) {
+  return { mode, completed, deck, misses, ...(mode === 'lantern' && { lights }) };
+}
+
+// Rotations keep the path connected. No distractor can steal a correct tap.
+export function lanternBoard(game) {
+  const target = missionTarget(game);
+  const word = game.items[target].han;
+  const turn = game.deck[target];
+  const path = [[0, 1, 4], [7, 4, 3], [5, 8, 7], [4, 3, 0]][game.deck[(target + 1) % 4]];
+  const route = path.slice(0, word.length).map(cell => {
+    for (let i = 0; i < turn; i++) cell = (cell % 3) * 3 + 2 - Math.floor(cell / 3);
+    return cell;
+  });
+  const others = [...new Set([...game.deck.flatMap(i => [...game.items[i].han, game.items[i].extra]), ...'人口天木月大小'])]
+    .filter(han => !word.includes(han));
+  let next = target;
+  const cells = range(9).map(i => word[route.indexOf(i)] ?? others[next++ % others.length]);
+  return { cells, route };
 }
 
 export function missionFinished(game) {
@@ -118,7 +153,7 @@ export function trailOptions(game) {
 export function playMission(game, action, index) {
   if (missionFinished(game)) return {};
   const target = missionTarget(game);
-  if (action === 'hint' && ['trail', 'cloze', 'paint'].includes(game.mode)) {
+  if (action === 'hint' && ['trail', 'cloze', 'paint', 'lantern'].includes(game.mode)) {
     game.hint = game.hint === target ? null : target;
     return {};
   }
@@ -139,6 +174,35 @@ export function playMission(game, action, index) {
   }
   if (action !== 'pick' || !Number.isInteger(index) || index < 0) return {};
   switch (game.mode) {
+    case 'swap': {
+      if (index >= 4 || game.completed.includes(index)) return {};
+      const from = game.selected;
+      game.feedback = '';
+      if (from === null || from === index) {
+        game.selected = from === index ? null : index;
+        return {};
+      }
+      game.selected = null;
+      const { deck } = game;
+      [deck[from], deck[index]] = [deck[index], deck[from]];
+      const fixed = [from, index].filter(i => deck[i] === i);
+      if (!fixed.length) {
+        miss(game, from, 'switchAgain');
+        return miss(game, index, 'switchAgain');
+      }
+      const matches = fixed.map(i => success(game, i, 'fixed'));
+      game.completed.sort();
+      return { ...matches[0], matches };
+    }
+    case 'lantern': {
+      const { route } = lanternBoard(game);
+      if (index !== route[game.lights]) return miss(game, target, 'unlit');
+      game.lights++;
+      game.feedback = 'nextLight';
+      if (game.lights < route.length) return {};
+      game.lights = 0;
+      return success(game, target, 'lit');
+    }
     case 'trail':
       return trailOptions(game)[index] === game.items[target].han
         ? success(game, target, 'nextSign') : miss(game, target, 'otherSign');
@@ -192,7 +256,7 @@ const option = (action, index, content, { css = '', label, pressed, disabled, st
     ${label ? `aria-label="${label}"` : ''} ${pressed === undefined ? '' : `aria-pressed="${pressed}"`}
     ${disabled ? 'disabled' : ''} ${style ? `style="${style}"` : ''}>${content}</button>`;
 
-export function renderMission(game, { t, art, cat, landscape, icon, primary, secondary }) {
+export function renderMission(game, { t, art, cat, landscape, icon, primary, secondary, sticker, muted }) {
   const { mode, items, deck, completed } = game;
   const title = t(...missionLabels[mode]);
   const finished = missionFinished(game);
@@ -211,12 +275,37 @@ export function renderMission(game, { t, art, cat, landscape, icon, primary, sec
   let board;
   if (finished) {
     board = `${mode === 'paint' ? painting() : `<div class="mission-finished" ${landscape}>${cat}<span>${icon('check')}</span></div>`}
-      <p class="mission-result">${t('Mission complete!', '小任务完成啦！')}</p>
+      <p class="mission-result">${sticker ? t(`You earned the ${sticker} sticker!`, `获得「${sticker}」贴纸！`) :
+        t('Mission complete!', '小任务完成啦！')}</p>
       ${mode === 'paint' ? '' : `<div class="mission-checklist">${(game.sequence ?? range(items.length))
         .map(i => listen(i, hanzi(items[i].han))).join('')}</div>`}
-      ${primary(t('Finish this stop', '盖上过关印章'), 'complete', 'check')}`;
+      ${primary(t('Review this stop', '本站复习'), 'begin-review', 'arrow')}`;
   } else {
     switch (mode) {
+      case 'swap':
+        board = `<div class="swap-board">${deck.map((label, i) => {
+          const done = completed.includes(i);
+          return `<div class="swap-pair ${done ? 'is-done' : ''}">
+            ${listen(i, art(items[i].art), 'mission-picture')}
+            ${option('pick', i, (done ? icon('check') : '') + hanzi(items[label].han), {
+              pressed: game.selected === i, disabled: done,
+              label: t(...items[i].label) + ' · ' + items[label].han,
+            })}</div>`;
+        }).join('')}</div><p class="phase-copy">${t('Tap a picture to hear its name.', '点图片，听听它的名字。')}</p>`;
+        break;
+      case 'lantern': {
+        const { route, cells } = lanternBoard(game);
+        const word = items[target];
+        board = `<div class="lantern-scene" ${landscape}>
+          <div class="lantern-clue">${art(word.art)}<b lang="zh-Hans">${[...word.han].map((han, i) =>
+            i < game.lights || game.hint === target || muted ? han : '□').join('')}</b></div>
+          <div class="lantern-grid">${cells.map((han, i) => {
+            const lit = route.slice(0, game.lights).includes(i);
+            return option('pick', i, hanzi(han), { css: lit ? 'lit' : '', disabled: lit });
+          }).join('')}</div></div>
+          <div class="mission-controls">${clue(target)}${muted ? '' : hint(t('Show the word', '看词语'))}</div>`;
+        break;
+      }
       case 'trail': {
         const word = items[target];
         board = `<div class="mission-trail" ${landscape}>
@@ -224,8 +313,8 @@ export function renderMission(game, { t, art, cat, landscape, icon, primary, sec
             `<span class="${i < target ? 'passed' : ''}">${i === target ? cat : i === items.length ? '⚑' : '●'}</span>`).join('')}</div>
           <div class="trail-forks">${trailOptions(game).map((han, i) => option('pick', i, hanzi(han))).join('')}</div>
         </div>
-        <div class="mission-controls">${clue(target)}${hint(t('Show written clue', '看文字线索'))}</div>
-        ${game.hint === target ? `<p class="mission-hint">${hanzi(word.han)} <span lang="zh-Latn">${word.py}</span></p>` : ''}`;
+        <div class="mission-controls">${clue(target)}${muted ? '' : hint(t('Show written clue', '看文字线索'))}</div>
+        ${game.hint === target || muted ? `<p class="mission-hint">${hanzi(word.han)} <span lang="zh-Latn">${word.py}</span></p>` : ''}`;
         break;
       }
       case 'search':
@@ -307,7 +396,8 @@ export function renderMission(game, { t, art, cat, landscape, icon, primary, sec
       <div class="mission-meter" role="progressbar" aria-label="${t('Mission progress', '小任务进度')}"
         aria-valuemin="0" aria-valuemax="${items.length}" aria-valuenow="${completed.length}">
         ${range(items.length).map(i => `<span class="${i < completed.length ? 'is-done' : ''}"></span>`).join('')}</div>
-      ${finished ? '' : `<p class="mission-instructions">${t(...instructions[mode])}</p>`}
+      ${finished ? '' : `<p class="mission-instructions">${muted && mode === 'trail' ? t('Follow the written clue to the matching sign.', '看文字线索，点对应的路牌。') :
+        muted && mode === 'lantern' ? t('Tap the lanterns in the order shown.', '按左边的字序点亮灯笼。') : t(...instructions[mode])}</p>`}
       ${board}
       <p id="mission-status" class="mission-feedback" role="status" tabindex="-1">${feedback ? t(...feedback) : ''}</p>
     </section>`,

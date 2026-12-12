@@ -1,4 +1,4 @@
-.chapter-content:has(> .mission) { justify-content: flex-start; padding-block-start: clamp(8px, 2vh, 24px); }
+.chapter-content:has(> .mission) { justify-content: center; padding-block-start: 10px; }
 .mission {
   --mission-ink: #383021;
   --mission-green: #49644a;
@@ -200,3 +200,37 @@
   .mission-search, .mission-painting { padding-block: 9px; }
   .mission-bin { min-height: 84px; }
 }
+
+.swap-board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; gap: 10px; }
+.swap-pair { display: grid; gap: 12px; background: #ffedc2; padding: 9px; border-radius: 18px; }
+.swap-pair .mission-picture { width: 100%; font-size: clamp(22px, 3vw, 34px); border: 0; border-radius: 12px; box-shadow: none; }
+.swap-pair [data-mission="pick"] { display: flex; justify-content: center; font-size: clamp(20px, 3vw, 26px); padding: 5px 1px; }
+.swap-pair [aria-pressed=true] { background: #366957; color: white; transform: translateY(-4px); }
+.swap-pair.is-done { background: #cee3cb; }
+.swap-pair.is-done [data-mission="pick"] { color: #224b37; border-color: transparent; background: transparent; box-shadow: none; }
+.swap-pair .icon { width: 17px; }
+.lantern-scene {
+  width: 100%; display: flex; align-items: center; justify-content: center; gap: clamp(10px, 5vw, 36px);
+  padding: 18px; border-radius: 20px;
+  background: linear-gradient(#0e263de6, #231746a3), var(--book-map) var(--book-position) / cover;
+}
+.lantern-clue { display: grid; justify-items: center; align-items: center; gap: 9px; padding: 9px; font-size: 42px; color: #fff1be; width: 32%; }
+.lantern-clue b { font-size: clamp(20px, 5.5vw, 30px); white-space: nowrap; }
+.lantern-clue .emoji-art { font-size: clamp(24px, 5vw, 42px); white-space: normal; }
+.lantern-grid { display: grid; width: min(64%, 240px); grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 15px 8px; }
+.lantern-grid button { border-radius: 42%; aspect-ratio: 1; padding: 0; height: auto; min-height: 0; font-size: clamp(23px, 5.4vw, 34px); position: relative; background: #fff0cb; border: 3px solid #e58d52; box-shadow: inset 4px 0 #edc190, inset -4px 0 #edc190; }
+.lantern-grid button::before, .lantern-grid button::after { content: ""; position: absolute; top: -6px; width: 44%; height: 6px; background: #ce6740; border-radius: 3px; }
+.lantern-grid button::after { top: auto; bottom: -6px; }
+.lantern-grid button.lit { color: #87401b; background: #ffcf49; border-color: #fffccc; box-shadow: 0 0 17px #ffc939; }
+@media (max-width: 610px) {
+  .swap-board { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 340px; }
+  .swap-pair { gap: 6px; padding: 7px; }
+  .swap-pair .mission-picture { width: 88px; justify-self: center; }
+  .lantern-scene { padding: 14px 9px; }
+}
+
+.mission-finished .cat-art, .mission-result, .swap-pair.is-done .icon { animation: sticker-pop .45s ease-out; }
+.mission-result { text-wrap: balance; }
+.mission-prompt, .mission-feedback { font-weight: 700; }
+.mission-words .mission-option, .trail-forks .mission-option { font-size: clamp(20px, 4.7vw, 33px); }
+.lantern-grid .lit { animation: sticker-pop .32s ease; }

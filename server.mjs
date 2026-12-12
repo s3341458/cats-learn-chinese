@@ -9,6 +9,7 @@ const files = new Map([
   ['/adventure.css', 'text/css; charset=utf-8'],
   ['/missions.css', 'text/css; charset=utf-8'],
   ['/progress.js', 'text/javascript; charset=utf-8'],
+  ['/rounds.js', 'text/javascript; charset=utf-8'],
   ['/tracing.js', 'text/javascript; charset=utf-8'],
   ['/style.css', 'text/css; charset=utf-8'],
   ['/app.js', 'text/javascript; charset=utf-8'],

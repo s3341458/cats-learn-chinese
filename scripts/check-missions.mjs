@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { lessons } from '../dist/lessons.js';
 import { missions } from '../dist/missions.js';
 import {
-  createMission, missionFinished, missionLabels, missionSnapshot, missionTarget, paints,
+  createMission, lanternBoard, missionFinished, missionLabels, missionSnapshot, missionTarget, paints,
   playMission, renderMission, trailOptions,
 } from '../dist/mission-game.js';
 
@@ -15,17 +15,24 @@ function checkMarkup(game) {
   for (const language of [0, 1]) {
     const { title, content } = renderMission(game, {
       t: (...text) => text[language], art: () => '', cat: '', landscape: '', icon: () => '',
-      primary: () => '<button data-action="complete"></button>', secondary: () => '<button></button>',
+      primary: () => '<button data-action="begin-review"></button>', secondary: () => '<button></button>',
     });
     assert.ok(title && content.includes(game.prompt[language]));
     assert.ok(!content.includes('undefined'));
-    assert.equal(content.includes('data-action="complete"'), missionFinished(game));
+    assert.equal(content.includes('data-action="begin-review"'), missionFinished(game));
   }
 }
 
+const seen = new Map();
+let last;
 for (const lesson of lessons) {
   const plan = missions[lesson.cat];
   const { mode } = plan;
+  if (!seen.has(lesson.volume)) seen.set(lesson.volume, new Set());
+  assert.notEqual(mode, last, lesson.name);
+  assert.ok(!seen.get(lesson.volume).has(mode), lesson.name);
+  seen.get(lesson.volume).add(mode);
+  last = mode;
   counts[mode] = (counts[mode] ?? 0) + 1;
   assert.ok(Object.hasOwn(missionLabels, mode));
   assert.equal(plan.prompt.length, 2);
@@ -42,6 +49,20 @@ for (const lesson of lessons) {
 
   let game = createMission(lesson, null, reverse);
   checkMarkup(game);
+  if (mode === 'swap') {
+    assert.ok(game.deck.every((value, i) => i !== value));
+    while (!missionFinished(game)) {
+      const next = game.deck.findIndex((value, i) => i !== value);
+      select(game, 'pick', next);
+      const { matches } = select(game, 'pick', game.deck.indexOf(next));
+      assert.ok(matches.some(m => m.answer === game.items[next]));
+      const saved = structuredClone(missionSnapshot(game));
+      game = createMission(lesson, saved, values => values);
+      assert.deepEqual(missionSnapshot(game), saved);
+      checkMarkup(game);
+    }
+    continue;
+  }
   if (mode === 'pattern') {
     assert.equal(select(game, 'pick', plan.sequence[0]).answer, undefined);
     select(game, 'preview');
@@ -49,7 +70,17 @@ for (const lesson of lessons) {
   for (let step = 0; step < game.items.length; step++) {
     const target = missionTarget(game);
     let result;
-    if (mode === 'trail') {
+    if (mode === 'lantern') {
+      const { route, cells } = lanternBoard(game);
+      assert.equal(route.map(i => cells[i]).join(''), game.items[target].han);
+      assert.ok(cells.every(Boolean));
+      if (step === 0) select(game, 'pick', (route[0] + 1) % 9);
+      for (const i of route) {
+        result = select(game, 'pick', i);
+        game = createMission(lesson, missionSnapshot(game), values => values);
+        checkMarkup(game);
+      }
+    } else if (mode === 'trail') {
       const options = trailOptions(game);
       const right = options.indexOf(game.items[target].han);
       assert.equal(options.length, 3);

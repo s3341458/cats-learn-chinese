@@ -1,3 +1,4 @@
+import { bookReview, correctChoice, isBookEnd, missingIndex, optionsFor, practice, restoreOrder, stopReview, vocabulary } from './rounds.js';
 import { activityPrompts, introTrack, lessons, storyReadings, storyTrack, traceGuide, volumes, wordTrack } from './lessons.js';
 import { availability, dayAfter, recordAnswer, reviewCharacters, save, state, testQuestions, testReviewItems } from './progress.js';
 import { setupTracing } from './tracing.js';
@@ -17,12 +18,11 @@ const primary = (label, action, glyph = 'arrow') =>
 const secondary = (label, action, glyph) =>
   `<button class="secondary" data-action="${action}">${glyph ? icon(glyph) : ''}${label}</button>`;
 const statusLine = '<p id="speech-status" class="speech-status" role="status"></p>';
-const stages = ['film', 'first', 'second', 'listen', 'build', 'match', 'story', 'stickers', 'drive'];
-const stageNames = [
-  ['Story intro', '故事开场'], ['First character', '第一个字'], ['Second character', '第二个字'],
-  ['Listen and find', '听音找字'], ['Build a word', '拼词跟读'], ['Match the picture', '看字选图'],
-  ['Read the story', '猫猫绘本'], ['Place stickers', '贴贴纸'],
-];
+const stageNames = {
+  film: ['Story intro', '故事开场'], discover: ['Discover', '认识新字'], practice: ['Word games', '词语游戏'],
+  story: ['Story time', '读绘本'], stickers: ['Stickers', '贴贴纸'], review: ['Stop review', '本站复习'],
+  recap: ['Book review', '整册复习'],
+};
 const localize = (english, chinese) => state.language === 'zh-Hans' ? chinese : english;
 const lessonName = (lesson) => localize(lesson.nameEn, lesson.name);
 const stickerName = (lesson) => localize(lesson.stickerEn, lesson.sticker);
@@ -188,7 +188,26 @@ function renderMap() {
       ${volumeName(route)}<span>${done} / ${route.lessons.length}</span></button>`;
   }).join('');
   if ($('map-art').getAttribute('src') !== volume.image) $('map-art').src = volume.image;
-  $('map-name').textContent = volumeName(volume);
+  $('book-number').textContent = localize(`Book ${activeVolume + 1} of ${volumes.length}`, `第 ${activeVolume + 1} 册 · 共 ${volumes.length} 册`);
+  $('welcome').textContent = volumeName(volume);
+  $('previous-book').disabled = activeVolume === 0;
+  $('next-book').disabled = activeVolume === volumes.length - 1;
+  const done = lessons.slice(0, count).filter(lesson => lesson.volume === activeVolume).length;
+  $('map-name').textContent = localize(`${done} / ${volume.lessons.length} stops`, `已完成 ${done} / ${volume.lessons.length} 站`);
+  const finished = done === volume.lessons.length;
+  const destination = finished ? lessons.findLastIndex(l => l.volume === activeVolume) : nextStop();
+  const stop = lessons[destination];
+  const label = finished ? localize('Review book', '本册复习') : state.resume
+    ? localize('Continue', '继续探险') : localize('Let’s go!', '出发啦！');
+  const task = finished ? localize('All stamps collected', '印章已集齐') :
+    localize(...missionLabels[missions[stop.cat].mode]);
+  $('departure').innerHTML = `
+    ${cat(stop.cat)}
+    <div class="departure-name"><small>${finished ? volumeName(volume) : stopName(destination)} · ${task}</small>
+      <strong>${finished ? localize('Ready for another round?', '再来复习一下吧！') : lessonName(stop)}</strong>
+    </div>
+    ${finished ? '' : `<div class="preview-words">${stop.words.map(word => hanzi(word.han)).join('')}</div>`}
+    <button class="primary" data-destination="${destination}">${label}${icon('arrow')}</button>`;
   $('map-section').setAttribute('aria-label', localize(`${volumeName(volume)} map`, `${volumeName(volume)}地图`));
   $('stops').dataset.count = volume.lessons.length;
   $('stops').innerHTML = lessons.map((lesson, i) => {
@@ -324,7 +343,7 @@ function showGuide() {
         return `<li><b>${lessonName(lesson)} · ${hanzi(lesson.words.map(({ han }) => han).join('、'))}</b><span>${caption}</span>${action}</li>`;
       }).join('')}</ol>
       <h3>${localize('Reading progress', '认读记录')}</h3>
-      <p>${localize('Listening mixes in two characters from earlier stops, with priority for reviews that are due.', '后续听音题会穿插两个学过的字，优先复习到期的字。')}</p>
+      <p>${localize('Word games bring back two earlier characters. Each stop ends with a review, with extra practice at the end of each book.', '词语游戏会穿插两个已学的字，优先复习到期的字。每站都有复习，每册最后一站还有整册复习。')}</p>
       ${review.length ? `<div class="review-wrap"><table><thead><tr>
         <th>${localize('Character or word', '字词')}</th><th>${localize('Familiarity', '熟悉度')}</th>
         <th>${localize('Next review', '下次复习')}</th><th>${localize('First try', '一次答对')}</th></tr></thead>
@@ -357,7 +376,7 @@ const pictures = new Map(artSheets.flatMap(([sheet, items, columns = 4]) => {
     return [item, `<span class="atlas-picture" aria-hidden="true" style="--sheet:url('/assets/${sheet}.jpg');--column:${x}%;--row:${y}%;--sheet-size:${columns * 100}% ${rows * 100}%"></span>`];
   });
 }));
-const insideOption = { art: 'inside', label: ['A ball inside a box', '小球在盒子里面'] };
+
 
 function art(value, lesson) {
   if (pictures.has(value)) return pictures.get(value);
@@ -382,7 +401,9 @@ function art(value, lesson) {
   if (value === 'sunrise' || value === 'sunset') {
     return `<span class="solar-art ${value}" aria-hidden="true"><i></i><i></i><b>${value === 'sunrise' ? '↑' : '↓'}</b></span>`;
   }
-  return `<span class="emoji-art" aria-hidden="true">${artSymbols[value] ?? value}</span>`;
+  const glyph = artSymbols[value] ?? value;
+  const group = [...glyph].filter(char => /\p{Extended_Pictographic}/u.test(char)).length;
+  return `<span class="emoji-art ${group > 1 && !glyph.includes('\u200d') ? 'group' : ''}" aria-hidden="true">${glyph}</span>`;
 }
 
 function shuffle(values) {
@@ -395,66 +416,87 @@ function shuffle(values) {
 }
 
 const currentLesson = () => lessons[run.index];
-const currentWord = () => currentLesson().words[run.stage === 'first' ? 0 : 1];
-const firstPictures = [0, 1, 2, 3];
-const reviewPictures = [0, 1, 2, 3, 2, 0, 3, 1];
-const pictureOrder = () => run.legacyPictureReview ? reviewPictures : firstPictures;
-const currentPhrase = () => currentLesson().phrases[run.stage === 'match' ? pictureOrder()[run.round] : run.round];
-const isPictureReview = () => run.stage === 'match' && run.round >= currentLesson().phrases.length;
+const currentWord = () => currentLesson().words[run.tracing];
+const currentCard = () => ['practice', 'review', 'recap'].includes(run.stage)
+  ? run[run.stage][run.round] : null;
 const chapterLandscape = (lesson) =>
   `style="--book-map:url('${volumes[lesson.volume].image}');--book-position:${lesson.at[0]}% center"`;
 const missionLabel = (lesson) => localize(...(run.legacyDrive
   ? ['Find road signs', '开车认字'] : missionLabels[missions[lesson.cat].mode]));
 
-function initializeRound() {
-  if (run.choices) return;
-  const lesson = currentLesson();
-  if (run.stage === 'listen') {
-    const question = run.questions[run.round];
-    run.choices = shuffle([question.han, ...question.near.slice(0, run.round === 0 ? 2 : 3)]);
-  } else if (run.stage === 'build') {
-    const item = currentPhrase();
-    run.choices = shuffle([...new Set([...item.han, item.extra])]);
-  } else if (run.stage === 'match') {
-    const item = currentPhrase();
-    run.choices = shuffle([item.art, ...item.alternatives]);
-  } else if (run.stage === 'drive' && run.legacyDrive && run.round < 6) {
-    const item = roadQuestions()[run.round];
-    run.choices = shuffle([item.han, ...item.alternatives]);
-  }
+function restoredItems(saved, allowed) {
+  return Array.isArray(saved) ? [...new Set(saved)].filter(value => allowed.includes(value)) : [];
 }
 
-function begin(index, resume = true) {
+function begin(index, resume = true, reviewOnly = false) {
   const status = availability(index);
   if (status === 'locked') return notify(localize('Finish the previous stops to open this one.', '先完成前面的站点，再来这里喵！'));
-
+  if (reviewOnly && status !== 'done') return;
   const lesson = lessons[index];
-  const [first, second] = lesson.words;
   const saved = resume && index === state.resume?.index ? state.resume : null;
   const reviewWords = Array.isArray(saved?.reviewWords)
-    ? saved.reviewWords.slice(0, 2).map((han) => lessons.slice(0, index).flatMap(({ words }) => words)
-      .find((word) => word.han === han)).filter(Boolean)
+    ? [...new Set(saved.reviewWords)].slice(0, 2).map(han => lessons.slice(0, index)
+      .flatMap(({ words }) => words).find(word => word.han === han)).filter(Boolean)
     : reviewCharacters(index);
-  const questions = [first, first, second, second, ...reviewWords, first, second, first, second];
-  const stage = stages.includes(saved?.stage) ? saved.stage : 'film';
+  const order = restoreOrder(saved?.order, shuffle);
+  const stages = reviewOnly ? ['review'] : ['film', 'discover', 'practice', 'story', 'stickers', 'drive', 'review'];
+  if (isBookEnd(index)) stages.push('recap');
+  const migrated = { first: 'discover', second: 'discover', listen: 'practice', build: 'practice', match: 'practice' };
+  const previousStage = Object.hasOwn(migrated, saved?.stage) ? migrated[saved.stage] : saved?.stage;
+  const stage = stages.includes(previousStage) ? previousStage : stages[0];
+  const legacyDrive = saved?.legacyDrive === true || (stage === 'drive' && !saved?.mission);
+  const revealed = restoredItems(saved?.revealed, [0, 1]);
+  let tracing = saved?.tracing;
+  if (['first', 'second'].includes(saved?.stage)) {
+    const n = Number(saved.stage === 'second');
+    if (n) revealed.push(0);
+    if (saved.wordMode !== 'picture') revealed.push(n);
+    if (saved.wordMode === 'trace') tracing = n;
+  }
+  const practiceCards = practice(index, reviewWords, order);
+  const scope = isBookEnd(index) ? volumes[lesson.volume].lessons : [lesson];
+  const validItems = scope.flatMap(vocabulary).map(item => item.han);
+  const misses = restoredItems(saved?.misses, validItems);
   run = {
-    index, stage, questions, reviewWords, visited: stages.indexOf(stage), round: 0,
-    lane: 1, starred: [], stationary: matchMedia('(prefers-reduced-motion: reduce)').matches,
-    legacyDrive: saved?.legacyDrive === true || (stage === 'drive' && !saved?.mission),
-    legacyPictureReview: saved?.legacyPictureReview === true || (stage === 'match' && saved.round >= firstPictures.length),
+    index, stage, stages, reviewWords, order, misses, legacyDrive,
+    practice: practiceCards, visited: stages.indexOf(stage), round: 0, revealed,
+    tracing: revealed.includes(tracing) ? tracing : null,
+    stroke: Number.isInteger(saved?.stroke) ? Math.max(0, saved.stroke) : 0,
+    placed: restoredItems(saved?.placed, ['cat', 'car']),
+    starred: restoredItems(saved?.starred, [0, 1, 2, 3, 4, 5]),
+    stationary: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    lane: 1, missed: new Set(), slots: '',
   };
   if (saved?.mission) run.mission = createMission(lesson, saved.mission, shuffle);
+  if (saved?.review || stage === 'review' || stage === 'recap') {
+    run.review = stopReview(index, practiceCards, misses, state.review, saved?.review);
+  }
+  if (stage === 'recap') run.recap = bookReview(index, state.review, saved.recap, shuffle);
   if (saved) {
-    const limit = { listen: questions.length - 1, build: lesson.phrases.length - 1, match: pictureOrder().length - 1, drive: 6 }[stage] ?? 0;
-    run.round = Number.isInteger(saved.round) ? Math.max(0, Math.min(limit, saved.round)) : 0;
-    run.wordMode = ['glyph', 'trace'].includes(saved.wordMode) ? saved.wordMode : 'picture';
-    run.stroke = Number.isInteger(saved.stroke) ? Math.max(0, saved.stroke) : 0;
-    run.placed = Array.isArray(saved.placed) ? saved.placed.filter((item) => item === 'cat' || item === 'car') : [];
-    run.starred = Array.isArray(saved.starred)
-      ? [...new Set(saved.starred.filter((n) => Number.isInteger(n) && n >= 0 && n < 6))] : [];
+    const limit = stage === 'drive' && legacyDrive ? 6 : (run[stage]?.length ?? 1) - 1;
+    if (saved.stage !== 'listen' && Number.isInteger(saved.round)) run.round = Math.max(0, Math.min(limit, saved.round));
+    // Old saves had three separate, longer blocks. Resume with the unfinished word.
+    if (['build', 'match'].includes(saved.stage)) {
+      const n = [0, 1, 2, 3, 2, 0, 3, 1][saved.round] ?? 0;
+      const position = practiceCards.findIndex(c => c.mode === saved.stage);
+      const other = order.indexOf(n);
+      const slot = order.indexOf(lesson.phrases.indexOf(practiceCards[position].item));
+      [order[slot], order[other]] = [order[other], order[slot]];
+      run.practice = practice(index, reviewWords, order);
+      run.round = position;
+    }
+    const card = currentCard();
+    if (card) {
+      run.hit = saved.hit === true;
+      if (saved.tried) run.missed.add(-1);
+      if (card.mode === 'build' && typeof saved.slots === 'string' && card.item.han.startsWith(saved.slots)) {
+        run.slots = saved.slots;
+      }
+    }
   }
   if (panel.open) panel.close();
-  journey.showModal();
+  journey.style.setProperty('--scenery', `url('${volumes[lesson.volume].image}')`);
+  if (!journey.open) journey.showModal();
   checkpoint();
   renderScene();
   playStageCue();
@@ -463,11 +505,13 @@ function begin(index, resume = true) {
 function checkpoint() {
   if (run.index !== state.completed.length || run.stage === 'finish') return;
   state.resume = {
-    index: run.index, stage: run.stage, round: run.round, wordMode: run.wordMode,
-    stroke: run.stroke, placed: run.placed, starred: run.starred,
+    index: run.index, stage: run.stage, round: run.round, order: run.order,
+    revealed: run.revealed, tracing: run.tracing, stroke: run.stroke, placed: run.placed, starred: run.starred,
+    misses: run.misses, tried: run.missed.size > 0, slots: run.slots, hit: currentCard() ? !!run.hit : undefined,
     reviewWords: run.reviewWords.map(({ han }) => han),
+    review: run.review?.filter(card => card.item.label).map(card => card.item.han),
+    recap: run.recap?.map(card => card.item.han),
     legacyDrive: run.legacyDrive || undefined,
-    legacyPictureReview: run.legacyPictureReview || undefined,
     mission: run.mission ? missionSnapshot(run.mission) : undefined,
   };
   save();
@@ -484,16 +528,18 @@ function resetRound() {
 
 function go(stage) {
   resetRound();
-  Object.assign(run, { stage, round: 0, wordMode: 'picture', stroke: 0 });
+  Object.assign(run, { stage, round: 0, tracing: null, stroke: 0 });
   if (stage === 'drive' && !run.legacyDrive) run.mission ??= createMission(currentLesson(), null, shuffle);
-  run.visited = Math.max(run.visited, stages.indexOf(stage));
+  if (stage === 'review') run.review ??= stopReview(run.index, run.practice, run.misses, state.review);
+  if (stage === 'recap') run.recap ??= bookReview(run.index, state.review, null, shuffle);
+  run.visited = Math.max(run.visited, run.stages.indexOf(stage));
   checkpoint();
   renderScene();
   playStageCue();
 }
 
 function advance() {
-  go(stages[stages.indexOf(run.stage) + 1]);
+  go(run.stages[run.stages.indexOf(run.stage) + 1]);
 }
 
 function rounds(done, total) {
@@ -503,13 +549,15 @@ function rounds(done, total) {
 }
 
 function chapter(title, content, tip) {
+  const { stages } = run;
   const index = stages.indexOf(run.stage);
   const lesson = currentLesson();
-  return `<div class="chapter">
+  const label = run.stage === 'drive' ? localize('Story mission', '故事任务') : localize(...stageNames[run.stage]);
+  return `<div class="chapter" data-step="${run.stage}">
     <header class="chapter-nav">
       <button class="icon-button" data-action="home" aria-label="${localize('Back to the map', '返回地图')}">${icon('home')}</button>
       <div class="chapter-track" aria-label="${localize('Lesson steps', '关卡步骤')}">${stages.map((step, i) => {
-        const label = step === 'drive' ? missionLabel(lesson) : localize(...stageNames[i]);
+        const label = step === 'drive' ? missionLabel(lesson) : localize(...stageNames[step]);
         return `<button data-stage="${step}" class="${i < index ? 'past' : ''}" aria-label="${label}"
           title="${label}" ${i > run.visited ? 'disabled' : ''} ${i === index ? 'aria-current="step"' : ''}>
           ${i === index ? cat(lesson.cat, 'track-cat') : i === stages.length - 1 ? '★' : '<i></i>'}
@@ -517,7 +565,7 @@ function chapter(title, content, tip) {
       }).join('')}</div>
       <button class="icon-button" data-action="toggle-sound" aria-label="${localize('Sound', '发音')}" aria-pressed="${state.sound}">${icon(state.sound ? 'sound' : 'muted')}</button>
     </header>
-    <div class="chapter-heading"><p>${stopName(run.index)} · ${lessonName(lesson)}</p><h2 id="scene-title" tabindex="-1">${title}</h2></div>
+    <div class="chapter-heading"><p>${stopName(run.index)} · ${lessonName(lesson)} <span>${label}</span></p><h2 id="scene-title" tabindex="-1">${title}</h2></div>
     <div class="chapter-content">
       ${activityPrompt() ? `<div class="prompt-controls">${secondary(localize('Hear instructions', '听题目说明'), 'hear-instructions', 'sound')}</div>` : ''}
       ${content}${statusLine}
@@ -616,7 +664,8 @@ function playTraceGuide() {
 }
 
 function activityPrompt() {
-  if (['first', 'second'].includes(run.stage)) return activityPrompts[run.wordMode];
+  if (run.stage === 'discover') return activityPrompts[run.tracing !== null ? 'trace' : 'picture'];
+  if (currentCard()) return run.hit ? null : activityPrompts[currentCard().mode];
   if (run.stage === 'drive' && (!run.legacyDrive || run.round === 6)) return null;
   return activityPrompts[run.stage];
 }
@@ -640,101 +689,160 @@ function traceProgress(stroke, total) {
     localize(`Stroke ${stroke + 1} of ${total}`, `第 ${stroke + 1} 笔，共 ${total} 笔`);
 }
 
-function showWord() {
-  const word = currentWord();
+function showDiscovery() {
   const lesson = currentLesson();
-  const mode = run.wordMode;
-  if (mode === 'trace') {
+  if (run.tracing !== null) {
+    const word = currentWord();
     const done = run.stroke >= word.strokes.length;
     return chapter(localize(`Trace ${hanzi(word.han)}`, `跟猫猫写「${word.han}」`), `
       ${traceCard(word)}
       <p class="phase-copy" id="trace-count" role="status">${traceProgress(run.stroke, word.strokes.length)}</p>
       <p class="phase-copy" id="trace-instruction" ${done ? 'hidden' : ''}>${localize('Start at the bright dot. Follow the gray line slowly.', traceGuide.text)}</p>
       <div class="panel-actions">${secondary(localize('Hear the character', '听这个字'), 'hear-word', 'sound')}</div>
-      <div class="panel-actions" id="trace-actions">${done
-        ? primary(localize('Continue', '继续'), 'advance') :
-          `${secondary(localize('Hear tracing instructions', '听写字提示'), 'hear-trace', 'sound')}
-          ${secondary(localize('Show the stroke', '看示范'), 'demo-stroke')}
-          ${secondary(localize('Skip tracing', '跳过描红'), 'advance', 'arrow')}`}</div>`,
-      localize('Let your child trace at their own pace. Show the next stroke if they need help.', '请让孩子照自己的速度写。需要帮忙时，可以先看这一笔怎么写。'));
+      <div class="panel-actions" id="trace-actions">
+        ${done ? '' : secondary(localize('Show the stroke', '看示范'), 'demo-stroke')}
+        ${primary(localize('Back to cards', '回到字卡'), 'back-cards')}</div>`,
+      localize(...word.action));
   }
-  const revealed = mode === 'glyph';
-  return chapter(revealed ? localize(`Read ${hanzi(word.han)} aloud`, `一起读「${word.han}」`) :
-    localize('Tap the picture to reveal the character', '点图，看看会变成什么字'), `
-    <button class="picture-word ${revealed ? 'revealed' : ''}" data-action="turn-word"
-      aria-label="${revealed ? localize(`Trace ${word.han}`, `读完了，描写${word.han}`) :
-        localize(`Reveal the character for ${word.meaning}`, '点图看字')}">
-      ${revealed ? `<strong class="big-han" lang="zh-Hans">${word.han}</strong><span class="pinyin" lang="zh-Latn">${word.py}</span><span class="meaning" lang="en">${word.meaning}</span>`
-        : art(word.art, lesson)}
-    </button>
-    <div class="panel-actions">${revealed ? `${secondary(localize('Listen again', '再听一遍'), 'hear-word', 'sound')}${primary(localize('Trace it', '写一写'), 'turn-word')}`
-      : secondary(localize('Show character', '看汉字'), 'turn-word', 'arrow')}</div>`,
-    localize(...word.action));
-}
-
-function tile(value, index, extra = '') {
-  const css = [run.missed.has(index) ? 'miss' : '', extra].join(' ');
-  return `<button class="tile ${css}" data-pick="${index}" lang="zh-Hans" ${run.hit ? 'disabled' : ''}>${value}</button>`;
-}
-
-function quizFeedback(label) {
-  return `<p id="feedback" class="phase-copy" role="status">${label}</p><div id="quiz-next" class="panel-actions"></div>`;
-}
-
-function showListening() {
-  const question = run.questions[run.round];
-  const reviewing = run.reviewWords.includes(question);
-  return chapter(localize('Listen and find the character', '听一听，找一找'), `
-    ${rounds(run.round, run.questions.length)}
-    ${secondary(localize('Hear the character', '听这个字'), 'hear-question', 'sound')}
-    <div class="tile-row">${run.choices.map((han, i) => tile(han, i)).join('')}</div>
-    ${quizFeedback(reviewing
-      ? localize('Review a character from an earlier stop.', '听一听，复习之前学过的字。')
-      : localize('Tap the character you hear.', '听一听，然后点出你听到的字。'))}
-    <button class="text-button" data-action="show-hint">${localize('Show pinyin hint', '用拼音提示')}</button>`,
-    localize(`If your child needs help, give them this hint. ${question.hint[0]}`, `需要帮忙时，想一想：${question.hint[1]}`));
-}
-
-function showBuild() {
-  const item = currentPhrase();
-  const ready = run.slots === item.han;
-  const hearWord = secondary(localize('Hear the word', '听这个词'), 'hear-phrase', 'sound');
-  return chapter(ready ? localize('Read the word aloud', '拼好啦，读一读') :
-    localize('Listen and tap the characters in order', '听词语，按顺序点字'), `
-    ${rounds(run.round, currentLesson().phrases.length)}
-    <div class="build-board">
-      <div class="art-card" role="img" aria-label="${localize(...item.label)}">${art(item.art, currentLesson())}</div>
-      <div class="slots" aria-label="${localize('Word slots', '拼词格')}">${[...item.han].map((_, i) => `<span class="slot ${run.slots?.[i] ? 'filled' : ''}" lang="zh-Hans">${run.slots?.[i] ?? ''}</span>`).join('')}</div>
-    </div>
-    ${ready ? `<div class="panel-actions">${hearWord}${primary(localize('I read it', '读过了'), 'next-item', 'check')}</div>`
-      : `<div class="tile-row small-tiles">${run.choices.map((han, i) => tile(han, i)).join('')}</div>
-        <div class="panel-actions">${hearWord}${run.slots ? secondary(localize('Start over', '重新拼'), 'clear-build') : ''}</div>
-        <p id="feedback" class="phase-copy" role="status">${localize('Listen to the whole word, then start with the first character.', '听完整个词，再从第一个字开始点。')}</p>`}`,
-    ready ? localize('Have your child read the word, then tap “I read it”.', '请孩子把拼好的词读一遍，读完点「读过了」。') :
-      localize('Play the word again if your child needs help hearing which character comes first.', '可以再听一遍。请孩子想想先听到了哪个字，再听到了哪个字。'));
-}
-
-function showMatch() {
-  const item = currentPhrase();
-  const lesson = currentLesson();
-  const review = isPictureReview();
-  const positionHint = ['above', 'below'].includes(item.art)
-    ? localize('Look at where the ball is in relation to the box.', '看小球在盒子的哪边。')
-    : localize('Which picture matches this word?', '哪张图表示这个词？');
-  const title = review ? localize('Read the word again', '再认一次这个词') : localize('Read the word and pick a picture', '读一读，选图片');
-  return chapter(title, `
-    ${rounds(run.round, pictureOrder().length)}
-    <div class="read-card" lang="zh-Hans">${item.han}</div>
-    ${review ? '' : `<span class="pinyin" lang="zh-Latn">${item.py}</span>`}
-    <div class="panel-actions">${secondary(localize('Hear the word', '听这个词'), 'hear-phrase', 'sound')}
-      ${review ? secondary(localize('Show pinyin', '看拼音'), 'show-hint') : ''}</div>
-    <p class="phase-copy">${positionHint}</p>
-    <div class="tile-row picture-tiles">${run.choices.map((value, i) => {
-      const option = value === 'inside' ? insideOption : lesson.phrases.find(({ art }) => art === value);
-      return `<button class="tile" data-pick="${i}" aria-label="${localize(...option.label)}">${art(option.art, lesson)}</button>`;
+  const done = run.revealed.length === 2;
+  return chapter(done ? localize('Meet the two characters', '认识两个新朋友') :
+    localize('Tap both pictures to find the characters', '点开两幅图，找出藏着的字'), `
+    <div class="discovery">${lesson.words.map((word, i) => {
+      const open = run.revealed.includes(i);
+      return `<div><button data-reveal="${i}" class="picture-word ${open ? 'revealed' : ''}"
+        aria-label="${open ? localize(`Hear ${word.han}`, `听「${word.han}」`) : localize(`Reveal ${word.meaning}`, '点图看字')}">
+        ${open ? `<strong class="big-han" lang="zh-Hans">${word.han}</strong><span class="pinyin" lang="zh-Latn">${word.py} ${icon('sound')}</span>
+          <span class="meaning" lang="en">${word.meaning}</span>` : art(word.art, lesson)}</button>
+        ${open ? `<button class="secondary" data-trace="${i}">${localize('Trace', '描红')} ${word.han}</button>` : ''}
+        </div>`;
     }).join('')}</div>
-    ${quizFeedback('')}`,
-    localize('Let your child try reading first. They can tap “Hear the word” for help.', '让孩子先自己读卡片。卡住时，可以点「听这个词」。'));
+    <div class="panel-actions">${done ? primary(localize('Play with words', '玩词语游戏'), 'advance') :
+      rounds(run.revealed.length, 2)}</div>`,
+    localize('Tap a character to hear it again. Choose Trace to practise writing.', '点汉字可以再听一次。想练习写字时，点下方的「描红」。'));
+}
+
+const prompts = {
+  listen: ['Which character did you hear?', '听一听，是哪个字？'],
+  shadow: ['Whose shadow is this?', '猜猜这是谁的影子？'],
+  build: ['Build the word you hear', '听词语，按顺序拼一拼'],
+  gap: ['Find the missing character', '把缺的字补上吧'],
+  match: ['Find the picture', '读一读，找图片'],
+  caption: ['Name the picture', '给图片找名字'],
+};
+
+function roundMeter() {
+  const deck = run[run.stage];
+  const done = run.round + Number(run.hit);
+  return `<div class="paw-meter" role="progressbar" aria-label="${localize(...stageNames[run.stage])}"
+    aria-valuemin="0" aria-valuemax="${deck.length}" aria-valuenow="${done}">
+    ${deck.map((_, i) => `<span class="${i < done ? 'stamped' : ''}">${icon('paw')}</span>`).join('')}
+    <b>${run.round + 1} / ${deck.length}</b></div>`;
+}
+
+function showCard() {
+  const card = currentCard();
+  const { mode, item, lesson } = card;
+  const title = !state.sound && mode === 'listen' ? localize('Read the pinyin and find the character', '看拼音，找汉字') :
+    !state.sound && mode === 'build' ? localize('Build the word', '把词语拼出来') : localize(...prompts[mode]);
+  const photo = `<div class="art-card" role="img" aria-label="${item.label ? localize(...item.label) : item.meaning}">${art(item.art, lesson)}</div>`;
+  let clue;
+  if (mode === 'build' || mode === 'gap') {
+    const word = [...item.han].map((han, i) => {
+      const filled = run.hit || (mode === 'gap' ? i !== missingIndex(card) : i < run.slots.length);
+      return `<span class="slot ${filled ? 'filled' : ''}" lang="zh-Hans">${filled ? han : ''}</span>`;
+    }).join('');
+    clue = `<div class="build-board">${photo}<div class="slots">${word}</div></div>`;
+  } else if (mode === 'match') {
+    clue = `<div class="read-card" lang="zh-Hans">${item.han}</div>`;
+  } else if (mode === 'shadow') {
+    clue = `<svg class="shadow-grid" viewBox="0 0 240 240" aria-hidden="true">
+      ${item.strokes.map((path, i) => `<path d="${path}" pathLength="1" style="--n:${i}"/>`).join('')}</svg>`;
+  } else if (mode === 'listen') {
+    clue = `<button class="listen-cat" data-action="hear-card" aria-label="${testListenLabel()}">${cat(lesson.cat)}${icon('sound')}</button>`;
+  } else {
+    clue = photo;
+  }
+  const context = run.stage === 'recap' ? lessonName(lesson) :
+    lesson !== currentLesson() ? localize('From an earlier stop', '老朋友来了') : '';
+  const options = run.choices.map((choice, i) => {
+    const picture = mode === 'match';
+    const label = picture ? `aria-label="${localize(...choice.label)}"` : 'lang="zh-Hans"';
+    const css = run.missed.has(i) ? 'miss' : '';
+    return `<button class="tile ${css}" data-pick="${i}" ${label}>${picture ? art(choice.art, lesson) : choice}</button>`;
+  }).join('');
+  const showPy = !state.sound || run.hit || run.missed.size > 0 || (run.stage === 'practice' && mode !== 'caption');
+  const hear = secondary(item.label ? localize('Hear the word', '听词语') : testListenLabel(), 'hear-card', 'sound');
+  const style = mode === 'match' ? 'picture-tiles' : mode === 'caption' ? 'caption-tiles' : 'small-tiles';
+  const last = run.round === run[run.stage].length - 1;
+  const next = !last ? localize('Next', '下一题') : run.stage === 'review' && isBookEnd(run.index)
+    ? localize('Book review', '整册复习') : run.stage === 'practice' ? localize('Story time', '读绘本') :
+      localize('Stamp my postcard', '盖上复习印章');
+  return chapter(title, `
+    <div class="card-status">${context ? `<b>${context}</b>` : ''}${roundMeter()}</div>
+    ${clue}
+    <div class="clue-tools">${mode === 'listen' ? '' : hear}
+      <span class="pinyin" lang="zh-Latn" id="clue-pinyin" ${showPy ? '' : 'hidden'}>${item.py}</span>
+      ${run.hit ? '' : secondary(localize('Hint', '提示'), 'show-hint', 'hint')}</div>
+    ${run.hit ? `<div class="correct" role="status">${icon('check')} ${hanzi(item.han)} <small>${localize('Got it!', '答对啦！')}</small></div>
+      ${primary(next, 'next-item')}` : `
+      <div class="tile-row ${style}">${options}</div>
+      <p id="feedback" class="phase-copy" role="status"></p>
+      ${mode === 'build' && run.slots ? secondary(localize('Start over', '重新拼'), 'clear-build') : ''}`}`,
+    mode === 'listen' || mode === 'shadow' ? localize(...item.hint) : '');
+}
+
+function hearCard() {
+  hearVocabulary(currentCard().item, localize('Listen', '听一听'));
+}
+
+function noteAnswer(item, firstTry, earlier = false) {
+  if (!firstTry && (!earlier || run.stage === 'recap') && !run.misses.includes(item.han)) run.misses.push(item.han);
+  recordAnswer(item.han, firstTry, earlier ? run.index : undefined);
+}
+
+function choose(index, button) {
+  const card = currentCard();
+  if (!card || run.hit || run.choices[index] === undefined) return;
+  const { item, mode, lesson } = card;
+  if (run.choices[index] !== correctChoice(card, run.slots)) {
+    run.missed.add(index);
+    button.classList.add('miss');
+    $('feedback').textContent = mode === 'build'
+      ? localize('Listen for the next sound.', '再听听，下一个字是什么？')
+      : localize('Try another one. You can listen again!', '再试试，也可以点一下听发音。');
+    $('clue-pinyin').hidden = false;
+    checkpoint();
+    return;
+  }
+  if (mode === 'build') {
+    run.slots += run.choices[index];
+    if (run.slots !== item.han) {
+      run.missed = new Set(run.missed.size ? [-1] : []);
+      checkpoint();
+      renderScene(false, { keepAudio: true });
+      scene.querySelector(`[data-pick="${index}"]`).focus({ preventScroll: true });
+      return;
+    }
+  }
+  run.hit = true;
+  noteAnswer(item, !run.missed.size, lesson !== currentLesson());
+  checkpoint();
+  renderScene(false, { keepAudio: true });
+  if (state.sound) hearCard();
+  scene.querySelector('[data-action="next-item"]').focus({ preventScroll: true });
+}
+
+function nextItem() {
+  if (!run.hit || !currentCard()) return;
+  if (run.round + 1 === run[run.stage].length) {
+    if (run.stage === run.stages.at(-1)) return complete();
+    return advance();
+  }
+  run.round++;
+  resetRound();
+  checkpoint();
+  renderScene();
+  playStageCue();
 }
 
 function storyText() {
@@ -749,7 +857,7 @@ function showStory() {
       <figure class="storybook-art" ${chapterLandscape(lesson)}>${sprite('car')}<span>${art(lesson.scene, lesson)}</span></figure>
       <article class="storybook-text" lang="zh-Hans"><h3>${lesson.title}</h3><p>${storyText()}</p></article>
     </div>
-    <div class="panel-actions">${secondary(localize('Read the page aloud', '朗读整页'), 'read-story', 'sound')}${primary(localize('Done reading', '读完了'), 'advance')}</div>`,
+    <div class="panel-actions">${secondary(localize('Read the page aloud', '朗读整页'), 'read-story', 'sound')}${secondary(localize('Place stickers', '贴贴纸'), 'advance', 'book')}${primary(missionLabel(lesson), 'to-mission')}</div>`,
     localize('Pause at a highlighted character or word and let your child read it. Tap to hear it aloud.', '读到黄色的字或词时停一停，让孩子接着念。点一下就能听到它在故事里的读音。'));
 }
 
@@ -795,8 +903,8 @@ function showDrive() {
     return chapter(localize('The cat reached the finish!', '猫猫到达终点啦！'), `
       ${rounds(6, 6)}<div class="finish-road">${sprite('car')}<span aria-hidden="true">🏁</span></div>
       <p class="phase-copy">${localize(`6 signs read · ${run.starred.length} / 6 stars`, `读过 6 块路牌 · 得到 ${run.starred.length} / 6 颗星星`)}</p>
-      ${primary(localize('Finish this stop', '盖上过关印章'), 'complete', 'check')}`,
-      localize('Ask your child which character they liked best, then stamp the page.', '陪孩子回想最喜欢的一个字，再盖章完成。'));
+      ${primary(localize('Review this stop', '本站复习'), 'begin-review')}`,
+      localize('Collect the last paw prints together.', '一起集齐最后几枚爪印吧。'));
   }
   const label = [localize('Left lane', '左车道'), localize('Middle lane', '中间车道'), localize('Right lane', '右车道')];
   return chapter(localize('Drive the cat car and find the signs', '开猫猫小车，找到路牌'), `
@@ -822,54 +930,55 @@ function showMission() {
   const { title, content, tip } = renderMission(run.mission, {
     t: localize, art: value => art(value, lesson), cat: cat(lesson.cat), landscape: chapterLandscape(lesson),
     icon, primary, secondary,
+    sticker: run.earnedSticker ? stickerName(lesson) : '',
+    muted: !state.sound,
   });
   return chapter(title, content, tip);
 }
 
 function showFinish() {
-  const last = run.index === lessons.length - 1;
   const lesson = currentLesson();
-  const route = volumes[lesson.volume];
+  const book = isBookEnd(run.index);
   const next = lessons[run.index + 1];
-  const endOfVolume = last || next.volume !== lesson.volume;
-  const title = last ? localize('You finished Cats Learn Chinese!', '猫猫学中文毕业啦！') :
-    endOfVolume ? localize(`You finished ${volumeName(route)}!`, `${volumeName(route)}读完啦！`) :
-      localize(`${lessonName(lesson)} complete!`, `${lessonName(lesson)}探险完成！`);
-  const [first, second] = lesson.words.map(({ han }) => hanzi(han));
-  const read = localize(`You learned ${first} and ${second}. `, `这关认识了「${first}」和「${second}」。`);
-  const nextVolume = next && volumeName(volumes[next.volume]);
-  const note = last ? '' : endOfVolume
-    ? localize(`Open ${nextVolume} to keep going.`, `翻到「${nextVolume}」继续。`)
-    : localize('The next stop is open.', '下一站已经开放。');
+  const title = !next ? localize('You finished Cats Learn Chinese!', '猫猫学中文毕业啦！') :
+    book ? localize(`${volumeName(volumes[lesson.volume])} complete!`, `${volumeName(volumes[lesson.volume])}读完啦！`) :
+    localize(`${lessonName(lesson)} complete!`, `${lessonName(lesson)}探险完成！`);
+  const words = vocabulary(lesson);
+  for (const { item } of run.recap ?? []) {
+    if (run.misses.includes(item.han) && !words.some(word => word.han === item.han)) words.push(item);
+  }
+  const hard = words.some(item => run.misses.includes(item.han));
+  const replay = words.map(item => `<button data-say="${item.han}" data-py="${item.py}" class="${run.misses.includes(item.han) ? 'practice-again' : ''}">
+    <strong lang="zh-Hans">${item.han}</strong>
+    <span lang="zh-Latn">${item.py}</span>${icon('sound')}</button>`).join('');
   return `<div class="chapter finish-page">
-    <div class="finish-stamp">${icon('check')} ${stopName(run.index)}</div>
-    <h2 id="scene-title" tabindex="-1">${title}</h2>
-    <div class="finish-cats">${endOfVolume
-      ? route.lessons.map((item) => cat(item.cat)).join('')
-      : `${run.index ? cat(lesson.cat) : sprite('cat')}${sprite('car')}`}</div>
-    <p>${last ? localize(
-      `You read ${lessons.length} stories, learned ${characterCount} characters, and collected every sticker.`,
-      `读完 ${lessons.length} 个故事，认识 ${characterCount} 个汉字，贴纸册也集齐了。`,
-    ) : read + note}</p>
-    <div class="panel-actions">${secondary(localize('View stickers', '看看贴纸册'), 'finish-album', 'book')}${primary(localize('Back to the map', '回到地图'), 'home', 'home')}</div>
+    <div class="postcard" ${chapterLandscape(lesson)}>
+      <div class="postcard-view">${book ? volumes[lesson.volume].lessons.map(item => cat(item.cat)).join('') : sprite('car')}
+        <div class="finish-stamp">${icon('paw')}${stopName(run.index)}</div></div>
+      <h2 id="scene-title" tabindex="-1">${title}</h2>
+      <p>${hard ? localize('Tap the gold cards to practise those tricky words again.', '点金色的卡片，再听一次刚才有点难的字词。') :
+        localize('Tap a card to hear it again.', '点点字卡，再听听它们的读音。')}</p>
+      <div class="keepsakes">${replay}</div>${statusLine}
+    </div>
+    <div class="panel-actions">${secondary(localize('Map', '回地图'), 'home', 'home')}
+      ${secondary(localize('Stickers', '贴纸册'), 'finish-album', 'book')}
+      ${next ? primary(localize(`Next · ${lessonName(next)}`, `下一站 · ${lessonName(next)}`), 'continue-trip') : ''}</div>
   </div>`;
 }
 
 const renderers = {
-  film: showFilm, first: showWord, second: showWord, listen: showListening,
-  build: showBuild, match: showMatch, story: showStory, stickers: showStickers,
-  drive: showMission, finish: showFinish,
+  film: showFilm, discover: showDiscovery, practice: showCard, story: showStory, stickers: showStickers,
+  drive: showMission, review: showCard, recap: showCard, finish: showFinish,
 };
 
 function renderScene(focus = true, { keepAudio = false } = {}) {
   if (!keepAudio) stopSpeech();
   clearTimeout(timer);
-  run.missed ??= new Set();
-  run.slots ??= '';
-  run.wordMode ??= 'picture';
-  run.stroke ??= 0;
-  run.placed ??= [];
-  initializeRound();
+  if (currentCard()) run.choices ??= optionsFor(currentCard(), shuffle);
+  if (run.stage === 'drive' && run.legacyDrive && run.round < 6 && !run.choices) {
+    const item = roadQuestions()[run.round];
+    run.choices = shuffle([item.han, ...item.alternatives]);
+  }
   scene.innerHTML = renderers[run.stage]();
   if (focus) $('scene-title').focus({ preventScroll: true });
   if (focus) journey.scrollTop = 0;
@@ -883,37 +992,20 @@ function renderScene(focus = true, { keepAudio = false } = {}) {
       if (count === word.strokes.length) {
         stopSpeech();
         $('trace-instruction').hidden = true;
-        $('trace-actions').innerHTML = primary(localize('Continue', '继续'), 'advance');
+        $('trace-actions').innerHTML = primary(localize('Back to cards', '回到字卡'), 'back-cards');
         $('trace-actions').querySelector('button').focus({ preventScroll: true });
       }
     });
   }
 }
 
-function nextItem() {
-  const count = { listen: run.questions.length, build: currentLesson().phrases.length, match: pictureOrder().length }[run.stage];
-  if (run.round + 1 === count) {
-    return advance();
-  }
-  run.round++;
-  const keepAudio = run.stage === 'listen' && activeTrack === wordTrack(run.questions[run.round]);
-  resetRound();
-  checkpoint();
-  renderScene(true, { keepAudio });
-  playStageCue();
-}
-
 function playStageCue() {
   if (run.stage === 'film') playFilm();
-  if (['first', 'second'].includes(run.stage)) {
-    if (run.wordMode === 'glyph') hearVocabulary(currentWord(), localize('Listen again', '再听一遍'));
-    else hearInstructions();
-  }
-  if (run.stage === 'listen') hearQuestion();
-  if (run.stage === 'build' || (run.stage === 'match' && !isPictureReview())) hearPhrase();
+  if (run.stage === 'discover' && (run.tracing !== null || !run.revealed.length)) hearInstructions();
+  if (currentCard() && !run.hit && ['listen', 'build', 'gap'].includes(currentCard().mode) && state.sound) hearCard();
   if (run.stage === 'story') readStory();
   if (run.stage === 'stickers') hearInstructions();
-  if (run.stage === 'drive' && !run.legacyDrive && run.mission.mode === 'trail' && !missionFinished(run.mission)) {
+  if (state.sound && run.stage === 'drive' && !run.legacyDrive && ['trail', 'lantern'].includes(run.mission.mode) && !missionFinished(run.mission)) {
     hearMissionWord(missionTarget(run.mission));
   }
   if (run.stage === 'drive' && run.legacyDrive && run.round < 6) {
@@ -928,66 +1020,6 @@ function pinyinHint(word) {
 
 function hearVocabulary(word, replayLabel) {
   playSceneAudio(wordTrack(word), word.han, replayLabel, { hint: pinyinHint(word) });
-}
-
-function hearQuestion() {
-  const word = run.questions[run.round];
-  hearVocabulary(word, localize('Hear the character', '听这个字'));
-}
-
-function hearPhrase() {
-  hearVocabulary(currentPhrase(), localize('Hear the word', '听这个词'));
-}
-
-function choose(index, button) {
-  if (run.hit) return;
-  const choice = run.choices[index];
-  if (choice === undefined) return;
-  const { stage } = run;
-  if (stage === 'build') {
-    const phrase = currentPhrase();
-    if (run.slots === phrase.han) return;
-    if (choice !== phrase.han[run.slots.length]) {
-      run.missed.add(index);
-      button.classList.add('miss');
-      $('feedback').textContent = localize('Listen again for the next character.', '这个字还没轮到。再听一遍，找下一个字。');
-      return;
-    }
-    run.slots += choice;
-    if (run.slots === phrase.han) {
-      recordAnswer(phrase.han, run.missed.size === 0);
-      renderScene(true, { keepAudio: true });
-    } else {
-      const slot = scene.querySelector('.slots').children[run.slots.length - 1];
-      slot.textContent = choice;
-      slot.classList.add('filled');
-      if (!scene.querySelector('[data-action="clear-build"]')) {
-        scene.querySelector('[data-action="hear-phrase"]').insertAdjacentHTML(
-          'afterend', secondary(localize('Start over', '重新拼'), 'clear-build'),
-        );
-      }
-    }
-    return;
-  }
-
-  const target = stage === 'listen' ? run.questions[run.round].han : currentPhrase().art;
-  if (choice !== target) {
-    run.missed.add(index);
-    button.classList.add('miss');
-    $('feedback').textContent = stage === 'listen'
-      ? localize('Listen again and try a different character.', '再听一遍，看看另一个字。')
-      : localize('Read the word again and try a different picture.', '再读一遍这个词，找一找它说的是哪张图。');
-    return;
-  }
-  run.hit = true;
-  const reviewStop = stage === 'listen' && run.reviewWords.includes(run.questions[run.round]) ? run.index : undefined;
-  recordAnswer(stage === 'listen' ? target : currentPhrase().han, run.missed.size === 0, reviewStop);
-  scene.querySelectorAll('[data-pick]').forEach((option) => { option.disabled = true; });
-  button.classList.remove('miss');
-  button.classList.add('hit');
-  $('feedback').textContent = localize('You found it!', '找对啦！');
-  $('quiz-next').innerHTML = primary(localize('Continue', '继续'), 'next-item');
-  $('quiz-next').querySelector('button').focus({ preventScroll: true });
 }
 
 function placeSticker(kind) {
@@ -1030,13 +1062,20 @@ function chooseMission(button) {
   }
 
   const game = run.mission;
-  const { answer, firstTry } = playMission(game, action, Number(missionIndex));
-  if (answer) recordAnswer(answer.han, firstTry);
+  const result = playMission(game, action, Number(missionIndex));
+  const { answer } = result;
+  if (answer) {
+    for (const match of result.matches ?? [result]) noteAnswer(match.answer, match.firstTry);
+    if (missionFinished(game)) {
+      run.earnedSticker = !hasSticker(run.index);
+      run.placed = ['cat', 'car'];
+    }
+  }
   checkpoint();
   renderScene(false, { keepAudio: !answer });
 
   const sameControl = `[data-mission="${action}"]${missionIndex === undefined ? '' : `[data-mission-index="${missionIndex}"]`}:enabled`;
-  const nextControl = missionFinished(game) ? '[data-action="complete"]'
+  const nextControl = missionFinished(game) ? '[data-action="begin-review"]'
     : game.mode === 'memory' && game.flipped.length === 2 ? '[data-mission="reset"]'
     : game.mode === 'sort' && game.selected !== null && action === 'pick' ? '[data-mission="bin"]:enabled'
     : game.mode === 'pattern' && action === 'preview' && !game.preview ? '[data-mission="pick"]:enabled'
@@ -1045,7 +1084,7 @@ function chooseMission(button) {
   next.focus({ preventScroll: true });
 
   if (answer && state.sound) {
-    if (game.mode === 'trail' && !missionFinished(game)) hearMissionWord(missionTarget(game));
+    if (['trail', 'lantern'].includes(game.mode) && !missionFinished(game)) hearMissionWord(missionTarget(game));
     else hearVocabulary(answer, localize('Hear the word', '听词语'));
   }
 }
@@ -1085,7 +1124,7 @@ function chooseLane(lane) {
   button.classList.add('hit');
   const firstTry = run.missed.size === 0;
   if (firstTry && !run.starred.includes(run.round)) run.starred.push(run.round);
-  recordAnswer(target, firstTry);
+  noteAnswer(item, firstTry);
   $('road-status').textContent = localize(`Right sign! · ★ ${run.starred.length}`, `读对了这块路牌！ · ★ ${run.starred.length}`);
   run.round++;
   checkpoint();
@@ -1113,6 +1152,7 @@ $('open-book').addEventListener('click', () => {
   window.scrollTo(0, 0);
   $('stop-' + nextStop())?.focus({ preventScroll: true });
 });
+$('brand-home').addEventListener('click', () => $('cover-back').click());
 $('cover-back').addEventListener('click', () => {
   state.opened = false;
   save();
@@ -1128,9 +1168,38 @@ for (const select of languageControls) {
     if (state.opened) renderMap();
   });
 }
+function showShelf(visible) {
+  $('shelf').hidden = !visible;
+  $('browse-books').setAttribute('aria-expanded', visible);
+}
+
+function openVolume(index) {
+  activeVolume = index;
+  showShelf(false);
+  renderMap();
+}
+
+$('departure').addEventListener('click', event => {
+  const target = event.target.closest('[data-destination]');
+  if (!target) return;
+  const index = Number(target.dataset.destination);
+  begin(index, true, availability(index) === 'done');
+});
+$('previous-book').addEventListener('click', () => openVolume(activeVolume - 1));
+$('next-book').addEventListener('click', () => openVolume(activeVolume + 1));
+$('browse-books').addEventListener('click', () => showShelf($('shelf').hidden));
 $('stops').addEventListener('click', (event) => {
   const stop = event.target.closest('[data-stop]');
-  if (stop) begin(Number(stop.dataset.stop));
+  if (!stop) return;
+  const index = Number(stop.dataset.stop);
+  if (availability(index) !== 'done') return begin(index);
+  const lesson = lessons[index];
+  showPanel(lessonName(lesson), `
+    ${cat(lesson.cat)}<p class="reward-copy">${vocabulary(lesson).map(item => hanzi(item.han)).join(' · ')}</p>
+    <div class="panel-actions">
+      <button class="secondary" data-replay="${index}">${localize('Play again', '重新玩')}</button>
+      <button class="primary" data-review="${index}">${localize('Jump to review', '直接复习')} ${icon('paw')}</button>
+    </div>`, stop.id);
 });
 $('course-sections')?.addEventListener('click', (event) => {
   const button = event.target.closest('[data-course-section]');
@@ -1146,9 +1215,8 @@ $('course-sections')?.addEventListener('click', (event) => {
 $('routes').addEventListener('click', (event) => {
   const target = event.target.closest('[data-route]');
   if (!target) return;
-  activeVolume = Number(target.dataset.route);
-  renderMap();
-  $(`route-${activeVolume}`).focus({ preventScroll: true });
+  openVolume(Number(target.dataset.route));
+  $('browse-books').focus({ preventScroll: true });
 });
 $('sound').addEventListener('click', () => {
   setSound(!state.sound);
@@ -1185,6 +1253,7 @@ panel.addEventListener('click', (event) => {
   const button = event.target.closest('button');
   if (!button) return;
   const { action, replay, testChoice } = button.dataset;
+  if (button.dataset.review !== undefined) return begin(Number(button.dataset.review), false, true);
   if (replay !== undefined) return begin(Number(replay), false);
   if (testChoice !== undefined) return selectTestChoice(button);
   switch (action) {
@@ -1239,10 +1308,27 @@ scene.addEventListener('click', (event) => {
   if (!button || !run) return;
   const { action, pick, stage, say, sticker, lane } = button.dataset;
   if (button.dataset.mission) return chooseMission(button);
+  if (button.dataset.reveal !== undefined) {
+    const n = Number(button.dataset.reveal);
+    if (!run.revealed.includes(n)) {
+      run.revealed.push(n);
+      checkpoint();
+      renderScene(false);
+      scene.querySelector(`[data-reveal="${n}"]`).focus({ preventScroll: true });
+    } else if (!state.sound) setSound(true);
+    return hearVocabulary(currentLesson().words[n], localize('Hear the character', '听这个字'));
+  }
+  if (button.dataset.trace !== undefined) {
+    run.tracing = Number(button.dataset.trace);
+    run.stroke = 0;
+    checkpoint();
+    renderScene();
+    return playTraceGuide();
+  }
   if (pick !== undefined) return choose(Number(pick), button);
   if (sticker) return placeSticker(sticker);
   if (lane !== undefined) return chooseLane(Number(lane));
-  if (stage && stage !== run.stage && stages.indexOf(stage) <= run.visited) return go(stage);
+  if (stage && stage !== run.stage && run.stages.includes(stage) && run.stages.indexOf(stage) <= run.visited) return go(stage);
   const playsAudio = say || action?.startsWith('hear-') ||
     ['play-film', 'read-story', 'start-drive'].includes(action);
   if (playsAudio && !state.sound) setSound(true);
@@ -1253,6 +1339,10 @@ scene.addEventListener('click', (event) => {
       break;
     case 'toggle-sound':
       setSound(!state.sound);
+      if (currentCard() || (run.stage === 'drive' && !run.legacyDrive)) {
+        renderScene(false);
+        scene.querySelector('[data-action="toggle-sound"]').focus({ preventScroll: true });
+      }
       if (state.sound) playStageCue();
       break;
     case 'advance':
@@ -1261,12 +1351,11 @@ scene.addEventListener('click', (event) => {
     case 'play-film':
       playFilm();
       break;
-    case 'turn-word':
-      run.wordMode = run.wordMode === 'picture' ? 'glyph' : 'trace';
-      checkpoint();
-      renderScene();
-      if (run.wordMode === 'glyph') hearVocabulary(currentWord(), localize('Listen again', '再听一遍'));
-      else if (run.stroke < currentWord().strokes.length) playTraceGuide();
+    case 'back-cards':
+      go('discover');
+      break;
+    case 'to-mission':
+      go('drive');
       break;
     case 'hear-instructions':
       hearInstructions();
@@ -1280,22 +1369,22 @@ scene.addEventListener('click', (event) => {
     case 'hear-word':
       hearVocabulary(currentWord(), localize('Listen again', '再听一遍'));
       break;
-    case 'hear-question':
-      hearQuestion();
+    case 'hear-card':
+      hearCard();
       break;
     case 'show-hint':
-      speechStatus(pinyinHint(run.stage === 'listen' ? run.questions[run.round] : currentPhrase()));
+      $('clue-pinyin').hidden = false;
+      $('feedback').innerHTML = `${hanzi(currentCard().item.han)} · ${currentCard().item.py}`;
+      button.hidden = true;
       break;
     case 'next-item':
       nextItem();
       break;
-    case 'hear-phrase':
-      hearPhrase();
-      break;
     case 'clear-build':
       run.slots = '';
+      checkpoint();
       renderScene();
-      hearPhrase();
+      if (state.sound) hearCard();
       break;
     case 'read-story':
       readStory();
@@ -1318,8 +1407,11 @@ scene.addEventListener('click', (event) => {
         ? localize('Turn on animation', '开启行驶动画') : localize('Turn off animation', '关闭行驶动画');
       break;
     }
-    case 'complete':
-      complete();
+    case 'begin-review':
+      if (run.legacyDrive ? run.round === 6 : missionFinished(run.mission)) go('review');
+      break;
+    case 'continue-trip':
+      begin(run.index + 1);
       break;
     case 'finish-album':
       journey.close();
