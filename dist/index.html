@@ -3,12 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f9f5eb">
+  <meta name="theme-color" content="#fbf4e3">
   <meta name="description" content="Read stories, learn Chinese characters, and collect stickers with a town full of cats.">
   <title>猫猫学中文 · Cats Learn Chinese</title>
   <link rel="icon" href="/assets/cats.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/adventure.css">
+  <link rel="stylesheet" href="/missions.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -25,14 +26,15 @@
 </svg>
 <section id="cover" class="cover" aria-labelledby="cover-title" hidden>
   <div class="cover-page">
-    <h1 id="cover-title" data-zh="猫猫学中文">Cats Learn Chinese</h1>
-    <p class="cover-subtitle" data-zh="跟猫猫读故事、认汉字">Read stories and learn Chinese characters with the cats.</p>
-    <div class="cover-cats" aria-hidden="true">
-      <span class="sprite sprite-cat"></span><span class="sprite sprite-car"></span>
+    <div class="cover-art" aria-hidden="true"><span class="sprite sprite-car"></span><i>✦</i><i>✦</i></div>
+    <div class="cover-copy">
+      <div class="cover-series"><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg><span data-zh="Cats Learn Chinese">猫猫学中文</span></div>
+      <h1 id="cover-title"><span data-zh="猫猫学">Cats Learn</span> <em data-zh="中文">Chinese</em></h1>
+      <p class="cover-subtitle" data-zh="跟小猫读故事、玩游戏，收集 100 张猫咪贴纸。">Join the cats for stories, word games and 100 stickers to collect.</p>
+      <button class="primary" id="open-book"><span data-zh="打开绘本">Open the book</span><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
     </div>
-    <button class="primary" id="open-book"><span data-zh="打开绘本">Open the book</span> <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
     <div class="cover-language">
-      <label for="cover-language" data-zh="界面语言">Language</label>
+      <label class="sr-only" for="cover-language" data-zh="界面语言">Language</label>
       <select id="cover-language" class="language-select">
         <option value="en" lang="en">English</option>
         <option value="zh-Hans" lang="zh-Hans">简体中文</option>
@@ -43,7 +45,7 @@
 <div id="town" hidden>
 <header class="topbar">
   <div class="topbar-inner">
-    <div class="brand"><svg class="brand-cat" viewBox="0 0 120 120" aria-hidden="true"><use href="/assets/cats.svg#tangerine"/></svg><span lang="zh-Hans">猫猫学中文<small lang="en">CATS LEARN CHINESE</small></span></div>
+    <button class="brand" id="brand-home" aria-label="Back to the cover" data-zh-label="返回绘本封面"><svg class="brand-cat" viewBox="0 0 120 120" aria-hidden="true"><use href="/assets/cats.svg#tangerine"/></svg><span lang="zh-Hans">猫猫学中文<small lang="en">CATS LEARN CHINESE</small></span></button>
     <div class="top-actions">
       <select id="map-language" class="language-select" aria-label="Interface language" data-zh-label="界面语言">
         <option value="en" lang="en">English</option>
@@ -57,29 +59,42 @@
 </header>
 <main>
   <section class="intro" aria-labelledby="welcome">
-    <div>
-      <h1 id="welcome"><span data-zh="小猫出发，">Explore with</span> <em data-zh="去认字！">the cats!</em></h1>
-      <p class="subtitle" data-zh="逛小镇、听汉字、做任务，收集可爱的猫咪贴纸。">Visit each stop, learn Chinese, and collect cat stickers.</p>
+    <div class="book-heading">
+      <span id="book-number"></span>
+      <h1 id="welcome"></h1>
+    </div>
+    <div class="turn-page">
+      <button class="icon-button" id="previous-book" aria-label="Previous book" data-zh-label="上一册"><svg class="icon"><use href="#i-arrow"/></svg></button>
+      <button class="secondary" id="browse-books" aria-expanded="false" aria-controls="shelf"><svg class="icon"><use href="#i-book"/></svg><span data-zh="全部绘本">All books</span></button>
+      <button class="icon-button" id="next-book" aria-label="Next book" data-zh-label="下一册"><svg class="icon"><use href="#i-arrow"/></svg></button>
     </div>
     <div class="progress-card">
-      <div class="progress-heading"><svg class="icon"><use href="#i-paw"/></svg><b data-zh="我的探索进度">My progress</b><span id="progress-count"></span></div>
+      <div class="progress-heading">
+        <button id="progress" class="progress-open" aria-haspopup="dialog" aria-describedby="character-progress">
+          <svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg><span data-zh="我的探索进度">My progress</span>
+        </button>
+        <span id="progress-count"></span><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg>
+      </div>
       <div id="course-progress" class="progress-track" role="progressbar" aria-label="Lesson progress" data-zh-label="探索进度" aria-valuemin="0" aria-valuenow="0"><div id="progress-fill"></div></div>
       <p id="character-progress" class="character-progress"></p>
     </div>
   </section>
+  <div id="shelf" hidden>
   <div id="course-sections" class="route-tabs course-sections" role="group" aria-label="Course sections" data-zh-label="课程分册"></div>
   <div id="routes" class="route-tabs" role="group" aria-label="Book routes" data-zh-label="绘本路线"></div>
+  </div>
   <section class="map-section" id="map-section">
     <div class="map">
       <img class="landscape" id="map-art" src="/assets/oil-town.jpg" width="1140" height="460" alt="">
       <div class="map-key"><span></span> <b id="map-name"></b></div>
       <div id="stops" class="stops"></div>
     </div>
+    <div id="departure"></div>
+  </section>
     <div class="map-footer">
       <p><svg class="icon"><use href="#i-hint"/></svg><span id="map-tip"></span></p>
       <button class="text-button" id="guide" data-zh="家长角（按住）">Grown-ups (hold)</button>
     </div>
-  </section>
 </main>
 </div>
 <dialog id="journey" aria-labelledby="scene-title"><div id="scene"></div></dialog>
